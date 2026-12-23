@@ -1,4 +1,4 @@
-FROM php:8.4-cli
+FROM php:8.5-cli
 
 RUN apt-get update && apt-get install -y git libzip-dev zip zlib1g-dev \
     && rm -rf /var/lib/apt/lists/*
