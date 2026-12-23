@@ -17,7 +17,15 @@ namespace ML\JsonLD;
 class RemoteDocument
 {
     /**
-     * @var string The URL of the loaded document.
+     * The final URL of the loaded document (after redirects)
+     *
+     * It is used as base IRI of the document, so it should be an absolute
+     * IRI, or null if the document has no location (e.g. JSON-LD passed as
+     * string). For backward compatibility, a relative one (e.g. a file
+     * path) is accepted, but only used to resolve relative IRIs of the
+     * input document itself, not to compact IRIs against it.
+     *
+     * @var string|null
      */
     public $documentUrl;
 
@@ -41,7 +49,8 @@ class RemoteDocument
     /**
      * Constructor
      *
-     * @param null|string $documentUrl The final URL of the loaded document.
+     * @param null|string $documentUrl The final URL of the loaded document
+     *                                 (absolute IRI or null, see above).
      * @param mixed       $document    The retrieved document (parsed or raw).
      * @param null|string $mediaType   The document's media type.
      * @param null|string $contextUrl  The value of the context Link header

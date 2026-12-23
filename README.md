@@ -93,3 +93,38 @@ $node->getReverseProperty('http://example.com/vocab/link');
 // serialize the graph and convert it to a string
 $serialized = JsonLD::toString($graph->toJsonLd());
 ```
+
+### Base IRI
+
+Relative IRIs in a document are resolved against its base IRI:
+
+- The `base` option, if set.
+- Otherwise the URL of the loaded document, after redirects.
+- A document passed as JSON string or as parsed object, or read from a
+  `php://` stream or a `data:` URL, has no base IRI: relative IRIs stay
+  relative (and are dropped by `toRdf()`, as required by the specification).
+
+`compact()`, `flatten()` and `frame()` compact IRIs to relative IRIs depending
+on the `compactToRelative` option:
+
+- not set (default, as in earlier versions): relative to the `base` option only
+- `true` (as defined by JSON-LD): relative to the base IRI, i.e. also to the
+  URL of the loaded document
+- `false`: never
+
+```php
+$compacted = JsonLD::compact('https://example.com/doc.jsonld', $context, ['compactToRelative' => true]);
+```
+
+A document loaded from a local file path keeps the path as passed as its URL,
+so relative IRIs are resolved relative to that path (as in earlier versions).
+As this is no absolute IRI, IRIs are not compacted against it. To use the
+absolute `file:` URL of the file instead (spec-conformant, e.g.
+`file:///home/user/data/document.jsonld`; symbolic links are not resolved):
+
+```php
+JsonLD::setDefaultDocumentLoader(new FileGetContentsLoader(true));
+```
+
+Relative IRIs in local files then become `file:` IRIs; set the `base` option
+to get IRIs that do not depend on the file's location.

@@ -45,9 +45,20 @@ class Processor
                                             // TODO Add @preserve, @null?? Update spec keyword list
 
     /**
-     * @var IRI The base IRI
+     * The base IRI of the processed document (the base option passed to
+     * the constructor; JsonLD passes the base option or the document URL)
+     *
+     * It is also the "original base URL" to which "@context": null resets
+     * the base IRI of the active context.
      */
-    private $baseIri = null;
+    private ?IRI $baseIri = null;
+
+    /**
+     * False if IRIs must never be compacted to relative IRIs (the
+     * compactToRelative option set to false), not even against a @base in
+     * the context
+     */
+    private bool $compactToRelative = true;
 
     /**
      * Compact arrays with just one element to a scalar
@@ -158,8 +169,10 @@ class Processor
      */
     public function __construct($options)
     {
-        $this->baseIri = new IRI($options->base);
+        // null means "no base IRI" (relative IRIs stay relative), not an empty IRI
+        $this->baseIri = (null === $options->base) ? null : new IRI($options->base);
         $this->compactArrays = (bool) $options->compactArrays;
+        $this->compactToRelative = (false !== ($options->compactToRelative ?? null));
         $this->optimize = (bool) $options->optimize;
         $this->useNativeTypes = (bool) $options->useNativeTypes;
         $this->useRdfType = (bool) $options->useRdfType;
@@ -299,10 +312,26 @@ class Processor
     }
 
     /**
+     * Creates a newly-initialized active context
+     *
+     * It has no term definitions, and its base IRI is the original base
+     * URL of the processed document (see the Context Processing algorithm
+     * of the JSON-LD 1.1 Processing Algorithms and API). This is the only
+     * place where an initial active context is created.
+     *
+     * @return array The active context.
+     */
+    public function createActiveContext(): array
+    {
+        return array('@base' => $this->baseIri);
+    }
+
+    /**
      * Expands a JSON-LD document
      *
      * @param mixed       $element    A JSON-LD element to be expanded.
-     * @param array       $activectx  The active context.
+     * @param array|null  $activectx  The active context; null for a
+     *                                newly-initialized active context.
      * @param null|string $activeprty The active property.
      * @param boolean     $frame      True if a frame is being expanded, otherwise false.
      *
@@ -310,8 +339,12 @@ class Processor
      *
      * @throws JsonLdException
      */
-    public function expand(&$element, $activectx = array(), $activeprty = null, $frame = false)
+    public function expand(&$element, $activectx = null, $activeprty = null, $frame = false)
     {
+        if (null === $activectx) {
+            $activectx = $this->createActiveContext();
+        }
+
         if (is_scalar($element)) {
 
             if ((null === $activeprty) || ('@graph' === $activeprty)) {
@@ -928,14 +961,20 @@ class Processor
      * otherwise it might not work.
      *
      * @param mixed       $element    A JSON-LD element to be compacted.
-     * @param array       $activectx  The active context.
+     * @param array|null  $activectx  The active context; null for a
+     *                                newly-initialized active context.
      * @param array       $inversectx The inverse context.
      * @param null|string $activeprty The active property.
      *
      * @return mixed The compacted JSON-LD document.
      */
-    public function compact(&$element, $activectx = array(), $inversectx = array(), $activeprty = null)
+    public function compact(&$element, $activectx = null, $inversectx = array(), $activeprty = null)
     {
+        if (null === $activectx) {
+            $activectx = $this->createActiveContext();
+            $inversectx = $this->createInverseContext($activectx);
+        }
+
         if (is_array($element)) {
             $result = array();
             foreach ($element as &$item) {
@@ -1270,7 +1309,7 @@ class Processor
         }
 
         // Last resort, convert to a relative IRI
-        if ((false === $vocabRelative) && (null !== $activectx['@base'])) {
+        if ($this->compactToRelative && (false === $vocabRelative) && (null !== $activectx['@base'])) {
             return (string) $activectx['@base']->baseFor($iri);
         }
 
@@ -1557,7 +1596,7 @@ class Processor
 
         foreach ($loclctx as $context) {
             if (null === $context) {
-                $activectx = array('@base' => $this->baseIri);
+                $activectx = $this->createActiveContext();
             } elseif (is_object($context)) {
                 // make sure we don't modify the passed context
                 $context = clone $context;
@@ -2540,7 +2579,7 @@ class Processor
         }
 
         $procOptions = new JsonObject();
-        $procOptions->base = (string) $this->baseIri;  // TODO Check which base IRI to use
+        $procOptions->base = $this->baseIri;  // same document (the node map generation does not resolve IRIs)
         $procOptions->compactArrays = $this->compactArrays;
         $procOptions->optimize = $this->optimize;
         $procOptions->useNativeTypes = $this->useNativeTypes;

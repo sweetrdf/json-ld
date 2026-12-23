@@ -85,11 +85,14 @@ class JsonLD
     {
         $options = self::mergeOptions($options);
 
-        $input = self::expand($input, $options);
+        $document = self::loadInput($input, $options);
+        $expanded = self::expandDocument($document, $options, self::inputExpansionBase($document, $options));
 
+        // the document's IRI is the base option only (the node-centric API
+        // resolves relative node and graph names against it)
         $processor = new Processor($options);
 
-        return $processor->getDocument($input);
+        return $processor->getDocument($expanded);
     }
 
     /**
@@ -135,40 +138,181 @@ class JsonLD
     {
         $options = self::mergeOptions($options);
 
-        $processor = new Processor($options);
-        $activectx = array('@base' => null);
+        $document = self::loadInput($input, $options);
 
-        if (is_string($input)) {
-            $remoteDocument = $options->documentLoader->loadDocument($input);
+        return self::expandDocument($document, $options, self::inputExpansionBase($document, $options));
+    }
 
-            $input = $remoteDocument->document;
-            $activectx['@base'] = new IRI($remoteDocument->documentUrl);
-
-            if (null !== $remoteDocument->contextUrl) {
-                $processor->processContext($remoteDocument->contextUrl, $activectx);
-            }
+    /**
+     * Load the input document if it is passed as IRI, file path or JSON string
+     *
+     * @param string|JsonObject|array $input   The JSON-LD document.
+     * @param JsonObject              $options The merged options.
+     *
+     * @return RemoteDocument The loaded document (parsed); for an already
+     *                        parsed input a RemoteDocument without
+     *                        document URL.
+     *
+     * @throws JsonLdException
+     */
+    private static function loadInput(mixed $input, JsonObject $options): RemoteDocument
+    {
+        if (false === is_string($input)) {
+            return new RemoteDocument(null, $input);
         }
 
-        if ($options->base) {
-            $activectx['@base'] = $options->base;
+        $document = $options->documentLoader->loadDocument($input);
+
+        // a document loader may return the raw payload
+        if (is_string($document->document)) {
+            $document->document = Processor::parse($document->document);
         }
 
-        if (null !== $options->expandContext) {
+        return $document;
+    }
+
+    /**
+     * Determine the base IRI of a document
+     *
+     * The base option overrides the URL of the document. Without both,
+     * there is no base IRI and relative IRIs stay relative. See the
+     * expand() and compact() methods of the JSON-LD 1.1 Processing
+     * Algorithms and API.
+     *
+     * A relative IRI (a relative base option, or a file path as document
+     * URL unless the document loader converts it to a file: URL) is no
+     * valid base IRI and is not used; see inputExpansionBase() for the
+     * exception.
+     *
+     * @param RemoteDocument $document The document.
+     * @param JsonObject     $options  The merged options.
+     *
+     * @return IRI|null The base IRI.
+     */
+    private static function documentBase(RemoteDocument $document, JsonObject $options): ?IRI
+    {
+        $base = self::inputExpansionBase($document, $options);
+
+        return ((null !== $base) && $base->isAbsolute()) ? $base : null;
+    }
+
+    /**
+     * Determine the base IRI to expand the input document with
+     *
+     * The base option, otherwise the document URL. Unlike documentBase(),
+     * a relative base option or document URL (e.g. a file path) is used as
+     * well, for backward compatibility (as in earlier versions of this
+     * library). Relative IRIs in the input document are thus resolved
+     * relative to the file path. Use a FileGetContentsLoader with file:
+     * URLs (see its constructor) to get absolute IRIs instead.
+     *
+     * @param RemoteDocument $document The input document.
+     * @param JsonObject     $options  The merged options.
+     *
+     * @return IRI|null The base IRI.
+     */
+    private static function inputExpansionBase(RemoteDocument $document, JsonObject $options): ?IRI
+    {
+        if (null !== $options->base) {
+            return $options->base;
+        }
+
+        return (null === $document->documentUrl) ? null : new IRI($document->documentUrl);
+    }
+
+    /**
+     * Determine the base IRI to compact IRIs to relative IRIs against
+     *
+     * Depends on the compactToRelative option: if true, the base IRI of the
+     * input document (base option or document URL, see documentBase()); if
+     * false, none; if not set (default, for backward compatibility), the base
+     * option only, as in earlier versions of this library. A relative IRI is
+     * never used.
+     *
+     * @param RemoteDocument $document The input document.
+     * @param JsonObject     $options  The merged options.
+     *
+     * @return IRI|null The base IRI.
+     */
+    private static function compactionBase(RemoteDocument $document, JsonObject $options): ?IRI
+    {
+        if (false === $options->compactToRelative) {
+            return null;
+        }
+
+        $base = (true === $options->compactToRelative)
+            ? self::documentBase($document, $options)
+            : $options->base;
+
+        return ((null !== $base) && $base->isAbsolute()) ? $base : null;
+    }
+
+    /**
+     * Create a processor for a document with the given base IRI
+     *
+     * The base IRI is also the original base URL to which "@context": null
+     * resets the active context, so every processor works on exactly one
+     * document. The passed options are not modified.
+     *
+     * @param JsonObject $options The merged options.
+     * @param IRI|null   $base    The base IRI of the document.
+     *
+     * @return Processor The processor.
+     */
+    private static function createProcessor(JsonObject $options, ?IRI $base): Processor
+    {
+        $processorOptions = clone $options;
+        $processorOptions->base = $base;
+
+        return new Processor($processorOptions);
+    }
+
+    /**
+     * Expand a loaded document
+     *
+     * @param RemoteDocument $document       The document to expand.
+     * @param JsonObject     $options        The merged options.
+     * @param IRI|null       $base           The base IRI of the document.
+     * @param bool           $frameExpansion True if a frame is expanded; the
+     *                                       expandContext option is then not
+     *                                       applied (as in the JSON-LD 1.1
+     *                                       Framing frame() method).
+     *
+     * @return array The expanded JSON-LD document.
+     *
+     * @throws JsonLdException
+     */
+    private static function expandDocument(
+        RemoteDocument $document,
+        JsonObject $options,
+        ?IRI $base,
+        bool $frameExpansion = false
+    ): array
+    {
+        $processor = self::createProcessor($options, $base);
+        $activectx = $processor->createActiveContext();
+
+        if ((false === $frameExpansion) && (null !== $options->expandContext)) {
             $processor->processContext($options->expandContext, $activectx);
         }
 
-        $processor->expand($input, $activectx);
+        if (null !== $document->contextUrl) {
+            $processor->processContext($document->contextUrl, $activectx);
+        }
+
+        $element = $document->document;
+        $processor->expand($element, $activectx, null, $frameExpansion);
 
         // optimize away default graph (@graph as the only property at the top-level object)
-        if (is_object($input) && property_exists($input, '@graph') && (1 === count(get_object_vars($input)))) {
-            $input = $input->{'@graph'};
+        if (is_object($element) && property_exists($element, '@graph') && (1 === count(get_object_vars($element)))) {
+            $element = $element->{'@graph'};
         }
 
-        if (false === is_array($input)) {
-            $input = (null === $input) ? array() : array($input);
+        if (false === is_array($element)) {
+            $element = (null === $element) ? array() : array($element);
         }
 
-        return $input;
+        return $element;
     }
 
     /**
@@ -202,6 +346,14 @@ class JsonLD
      *   <dd>If set to true, arrays holding just one element are compacted
      *     to scalars, otherwise the arrays are kept as arrays.</dd>
      *
+     *   <dt>compactToRelative</dt>
+     *   <dd>Whether IRIs are compacted to relative IRIs. If not set (default),
+     *     IRIs are compacted relative to the base option only, as in earlier
+     *     versions of this library. If set to true, they are compacted relative
+     *     to the base option or, if not set, the URL of the input document
+     *     (as defined by JSON-LD). If set to false, IRIs are never compacted
+     *     to relative IRIs.</dd>
+     *
      *   <dt>documentLoader</dt>
      *   <dd>The document loader.</dd>
      * </dl>
@@ -225,9 +377,10 @@ class JsonLD
     {
         $options = self::mergeOptions($options);
 
-        $expanded = self::expand($input, $options);
+        $document = self::loadInput($input, $options);
+        $expanded = self::expandDocument($document, $options, self::inputExpansionBase($document, $options));
 
-        return self::doCompact($expanded, $context, $options);
+        return self::doCompact($expanded, $context, $options, self::compactionBase($document, $options));
     }
 
     /**
@@ -241,6 +394,9 @@ class JsonLD
      * @param null|string|JsonObject|array $context     The context.
      * @param JsonObject                   $options     Options to configure the
      *                                                  compaction process.
+     * @param IRI|null                     $base        The base IRI IRIs are compacted
+     *                                                  against (unless the context sets
+     *                                                  @base); see documentBase().
      * @param bool                         $alwaysGraph If set to true, the resulting
      *                                                  document will always explicitly
      *                                                  contain the default graph at
@@ -250,7 +406,7 @@ class JsonLD
      *
      * @throws JsonLdException
      */
-    private static function doCompact($input, $context, $options, $alwaysGraph = false)
+    private static function doCompact($input, $context, $options, ?IRI $base, $alwaysGraph = false)
     {
         if (is_string($context)) {
             $context = $options->documentLoader->loadDocument($context)->document;
@@ -266,8 +422,8 @@ class JsonLD
             $context = null;
         }
 
-        $activectx = array('@base' => $options->base);
-        $processor = new Processor($options);
+        $processor = self::createProcessor($options, $base);
+        $activectx = $processor->createActiveContext();
 
         $processor->processContext($context, $activectx);
         $inversectx = $processor->createInverseContext($activectx);
@@ -328,6 +484,14 @@ class JsonLD
      *     merged dataset graph by {@link MERGED_GRAPH}. If <em>null</em> is
      *     passed, all graphs will be returned.</dd>
      *
+     *   <dt>compactToRelative</dt>
+     *   <dd>Whether IRIs are compacted to relative IRIs. If not set (default),
+     *     IRIs are compacted relative to the base option only, as in earlier
+     *     versions of this library. If set to true, they are compacted relative
+     *     to the base option or, if not set, the URL of the input document
+     *     (as defined by JSON-LD). If set to false, IRIs are never compacted
+     *     to relative IRIs.</dd>
+     *
      *   <dt>documentLoader</dt>
      *   <dd>The document loader.</dd>
      * </dl>
@@ -353,16 +517,17 @@ class JsonLD
     {
         $options = self::mergeOptions($options);
 
-        $input = self::expand($input, $options);
+        $document = self::loadInput($input, $options);
+        $expanded = self::expandDocument($document, $options, self::inputExpansionBase($document, $options));
 
         $processor = new Processor($options);
-        $flattened = $processor->flatten($input);
+        $flattened = $processor->flatten($expanded);
 
         if (null === $context) {
             return $flattened;
         }
 
-        return self::doCompact($flattened, $context, $options, true);
+        return self::doCompact($flattened, $context, $options, self::compactionBase($document, $options), true);
     }
 
     /**
@@ -408,7 +573,8 @@ class JsonLD
     {
         $options = self::mergeOptions($options);
 
-        $expanded = self::expand($input, $options);
+        $document = self::loadInput($input, $options);
+        $expanded = self::expandDocument($document, $options, self::inputExpansionBase($document, $options));
 
         $processor = new Processor($options);
 
@@ -496,6 +662,14 @@ class JsonLD
      *   <dd>If set to true, arrays holding just one element are compacted
      *     to scalars, otherwise the arrays are kept as arrays.</dd>
      *
+     *   <dt>compactToRelative</dt>
+     *   <dd>Whether IRIs are compacted to relative IRIs. If not set (default),
+     *     IRIs are compacted relative to the base option only, as in earlier
+     *     versions of this library. If set to true, they are compacted relative
+     *     to the base option or, if not set, the URL of the input document
+     *     (as defined by JSON-LD). If set to false, IRIs are never compacted
+     *     to relative IRIs.</dd>
+     *
      *   <dt>documentLoader</dt>
      *   <dd>The document loader.</dd>
      * </dl>
@@ -518,10 +692,11 @@ class JsonLD
     {
         $options = self::mergeOptions($options);
 
-        $input = self::expand($input, $options);
-        $frame = (is_string($frame))
-            ? $options->documentLoader->loadDocument($frame)->document
-            : $frame;
+        $document = self::loadInput($input, $options);
+        $expanded = self::expandDocument($document, $options, self::inputExpansionBase($document, $options));
+
+        $frameDocument = self::loadInput($frame, $options);
+        $frame = $frameDocument->document;
 
         if (false === is_object($frame)) {
             throw new JsonLdException(
@@ -531,31 +706,21 @@ class JsonLD
             );
         }
 
-        $processor = new Processor($options);
-
-        // Store the frame's context as $frame gets modified
+        // Store the frame's context as the frame gets modified when it is expanded
         $frameContext = new JsonObject();
         if (property_exists($frame, '@context')) {
             $frameContext->{'@context'} = $frame->{'@context'};
         }
 
-        // Expand the frame
-        $processor->expand($frame, array(), null, true);
+        // The frame is a document of its own: relative IRIs in it are
+        // resolved against its own URL (or the base option)
+        $expandedFrame = self::expandDocument($frameDocument, $options, self::documentBase($frameDocument, $options), true);
 
-        // and optimize away default graph (@graph as the only property at the top-level object)
-        if (is_object($frame) && property_exists($frame, '@graph') && (1 === count(get_object_vars($frame)))) {
-            $frame = $frame->{'@graph'};
-        }
+        $processor = new Processor($options);
+        $result = $processor->frame($expanded, $expandedFrame);
 
-        if (false === is_array($frame)) {
-            $frame = array($frame);
-        }
-
-        // Frame the input document
-        $result = $processor->frame($input, $frame);
-
-        // Compact the result using the frame's active context
-        return self::doCompact($result, $frameContext, $options, true);
+        // Compact the result using the frame's context, relative to the input document
+        return self::doCompact($result, $frameContext, $options, self::compactionBase($document, $options), true);
     }
 
     /**
@@ -614,13 +779,14 @@ class JsonLD
             'base' => null,
             'expandContext' => null,
             'compactArrays' => true,
+            'compactToRelative' => null,
             'optimize' => false,
             'graph' => null,
             'useNativeTypes' => false,
             'useRdfType' => false,
             'produceGeneralizedRdf' => false,
             'documentFactory' => null,
-            'documentLoader' => new FileGetContentsLoader()
+            'documentLoader' => self::$documentLoader ?? new FileGetContentsLoader()
         );
 
         if (is_array($options) || is_object($options)) {
@@ -636,6 +802,9 @@ class JsonLD
             }
             if (property_exists($options, 'compactArrays') && is_bool($options->compactArrays)) {
                 $result->compactArrays = $options->compactArrays;
+            }
+            if (property_exists($options, 'compactToRelative') && is_bool($options->compactToRelative)) {
+                $result->compactToRelative = $options->compactToRelative;
             }
             if (property_exists($options, 'optimize') && is_bool($options->optimize)) {
                 $result->optimize = $options->optimize;
@@ -659,8 +828,6 @@ class JsonLD
             if (property_exists($options, 'documentLoader') &&
                 ($options->documentLoader instanceof DocumentLoaderInterface)) {
                 $result->documentLoader = $options->documentLoader;
-            } elseif (null !== self::$documentLoader) {
-                $result->documentLoader = self::$documentLoader;
             }
             if (property_exists($options, 'expandContext')) {
                 if (is_string($options->expandContext)) {

@@ -295,6 +295,12 @@ class OfficialTestSuiteTest extends TestCase
             $options->expandContext = $baseIri . $options->expandContext;
         }
 
+        // The test suites expect the defaults of the JSON-LD API; this
+        // library keeps its former default for backward compatibility
+        if (false === isset($options->compactToRelative)) {
+            $options->compactToRelative = true;
+        }
+
         $options->documentLoader = self::$loader;
 
         return $options;

@@ -22,6 +22,12 @@ vendor/bin/phpunit --exclude-group w3c    # everything else
 
 The web server is started on port 8091; set `JSONLD_W3C_PORT` to use another one.
 
+The options of a test are passed to the library. Where the library's default
+differs from the JSON-LD API's default for backward compatibility, the runner
+sets the API's default unless the test sets the option itself:
+`compactToRelative` is `true` (the library's default compacts IRIs relative to
+the `base` option only, not to the document URL).
+
 ## Known failures
 
 Every test is run. A test listed in `known-failures.json` is reported as

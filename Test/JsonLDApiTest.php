@@ -314,6 +314,40 @@ class JsonLDApiTest extends JsonTestCase
     }
 
     /**
+     * Expanding (and thus every operation) modifies a document passed as
+     * object: e.g. its @context is removed, while the compact keys stay
+     *
+     * Legacy behaviour (group "legacy"): a known defect, kept for backward
+     * compatibility in 1.x. Reconsider for the next major version.
+     */
+    #[Group('legacy')]
+    public function testExpansionModifiesPassedDocument(): void
+    {
+        $document = json_decode('{ "@context": { "p": "http://example.com/p" }, "@id": "http://example.com/a", "p": "v" }');
+
+        JsonLD::expand($document);
+
+        $this->assertFalse(property_exists($document, '@context'));
+        $this->assertTrue(property_exists($document, 'p'));
+    }
+
+    /**
+     * Framing modifies a frame passed as object: its @context is removed
+     *
+     * Legacy behaviour (group "legacy"): a known defect, kept for backward
+     * compatibility in 1.x. Reconsider for the next major version.
+     */
+    #[Group('legacy')]
+    public function testFramingModifiesPassedFrame(): void
+    {
+        $frame = json_decode('{ "@context": { "p": "http://example.com/p" }, "p": {} }');
+
+        JsonLD::frame(json_decode('{ "@id": "http://example.com/a", "http://example.com/p": "v" }'), $frame);
+
+        $this->assertEquals(json_decode('{ "p": {} }'), $frame);
+    }
+
+    /**
      * Tests the document API
      *
      * This test intentionally uses the same fixtures as the flattening tests.

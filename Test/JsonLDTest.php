@@ -86,4 +86,27 @@ final class JsonLDTest extends TestCase
          * So the first assertion would fail.
          */
     }
+
+    /**
+     * A relative Location header is resolved against the requested URL, and
+     * the final URL is the document's base IRI and the base for its (relative)
+     * Link headers (W3C json-ld-api remote-doc tests #t0005 - #t0007). The
+     * Link header of the redirect response itself is ignored (otherwise there
+     * would be two context Link headers).
+     */
+    public function testRelativeRedirectIsResolvedAndUsedAsBase(): void
+    {
+        $finalUrl = 'http://localhost:8080/Test/Fixtures/json-ld-org/remote-doc-0010-in.json';
+
+        $document = (new \ML\JsonLD\FileGetContentsLoader())
+            ->loadDocument('http://localhost:8080/Test/Fixtures/redirect/relative-location');
+
+        $this->assertSame($finalUrl, $document->documentUrl);
+        $this->assertSame('http://localhost:8080/Test/Fixtures/json-ld-org/remote-doc-0010-context.jsonld', $document->contextUrl);
+
+        $expanded = JsonLD::expand('http://localhost:8080/Test/Fixtures/redirect/relative-location');
+
+        $this->assertSame($finalUrl, $expanded[0]->{'@id'});
+        $this->assertSame('value', $expanded[0]->{'http://example/vocab#term'}[0]->{'@value'});
+    }
 }

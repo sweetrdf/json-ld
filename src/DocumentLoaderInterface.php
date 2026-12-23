@@ -23,7 +23,9 @@ interface DocumentLoaderInterface
      *
      * @param string $url The URL or path of the document to load.
      *
-     * @return RemoteDocument The loaded document.
+     * @return RemoteDocument The loaded document; its documentUrl should
+     *                        be an absolute IRI or null, see
+     *                        RemoteDocument::$documentUrl.
      *
      * @throws JsonLdException
      */
