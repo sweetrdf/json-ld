@@ -85,6 +85,13 @@ class JsonLD
     {
         $options = self::mergeOptions($options);
 
+        // The document's IRI must be absolute: node IRIs, already resolved
+        // during expansion, are resolved against it again (as in 1.4.3,
+        // where a relative base option threw here, too)
+        if ((null !== $options->base) && !$options->base->isAbsolute()) {
+            throw new \InvalidArgumentException('The "base" option must be set to null or an absolute IRI.');
+        }
+
         $document = self::loadInput($input, $options);
         $expanded = self::expandDocument($document, $options, self::inputExpansionBase($document, $options));
 

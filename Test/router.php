@@ -21,6 +21,29 @@ if ($_SERVER['REQUEST_URI'] === '/Test/Fixtures/json-ld-org/remote-doc-0005-in.j
     return;
 }
 
+// Alternate links (LoadDocumentCallback): followed only for documents that are not JSON
+$alternateRoutes = array(
+    // path => array(Content-Type, Link header or null)
+    '/Test/Fixtures/alternate/json' => array('application/json', '<target>; rel="alternate"; type="application/ld+json"'),
+    '/Test/Fixtures/alternate/suffix-json' => array('application/activity+json', '<target>; rel="alternate"; type="application/ld+json"'),
+    '/Test/Fixtures/alternate/upper-case-json' => array('Application/JSON; charset=utf-8', null),
+    '/Test/Fixtures/alternate/html' => array('text/html', '<target>; rel="Alternate meta"; type="Application/LD+JSON"'),
+    '/Test/Fixtures/alternate/html-without-link' => array('text/html', null),
+    '/Test/Fixtures/alternate/cycle-a' => array('text/html', '<cycle-b>; rel="alternate"; type="application/ld+json"'),
+    '/Test/Fixtures/alternate/cycle-b' => array('text/html', '<cycle-a>; rel="alternate"; type="application/ld+json"'),
+    '/Test/Fixtures/alternate/target' => array('application/ld+json', null),
+);
+if (isset($alternateRoutes[$_SERVER['REQUEST_URI']])) {
+    list($contentType, $link) = $alternateRoutes[$_SERVER['REQUEST_URI']];
+    header('Content-Type: ' . $contentType);
+    if (null !== $link) {
+        header('Link: ' . $link);
+    }
+    $name = basename($_SERVER['REQUEST_URI']);
+    echo '{ "@id": "' . $name . '", "http://example.com/vocab#servedBy": "' . $name . '" }';
+    return;
+}
+
 if ($_SERVER['REQUEST_URI'] === '/Test/Fixtures/json-ld-org/remote-doc-0009-in.jsonld') {
     header('Link: <remote-doc-0009-context.jsonld>; rel="http://www.w3.org/ns/json-ld#context"');
 } elseif ($_SERVER['REQUEST_URI'] === '/Test/Fixtures/json-ld-org/remote-doc-0010-in.json') {

@@ -836,14 +836,16 @@ class Processor
 
         $result = new JsonObject();
 
-        if ('@id' === $def['@type']) {
+        // only strings are expanded to IRIs, native values (numbers and
+        // booleans) stay values (Value Expansion algorithm)
+        if (('@id' === $def['@type']) && is_string($value)) {
             $result->{'@id'} = $this->expandIri($value, $activectx, true);
-        } elseif ('@vocab' === $def['@type']) {
+        } elseif (('@vocab' === $def['@type']) && is_string($value)) {
             $result->{'@id'} = $this->expandIri($value, $activectx, true, true);
         } else {
             $result->{'@value'} = $value;
 
-            if (isset($def['@type'])) {
+            if (isset($def['@type']) && !in_array($def['@type'], array('@id', '@vocab', '@none'), true)) {
                 $result->{'@type'} = $def['@type'];
             } elseif (isset($def['@language']) && is_string($result->{'@value'})) {
                 $result->{'@language'} = $def['@language'];
@@ -931,27 +933,86 @@ class Processor
                 return $value;
             }
 
-            if ($localctx) {
-                $prefix = $this->expandIri($prefix, $activectx, false, true, $localctx, $path);
+            // A compact IRI: the prefix is a term with an IRI mapping
+            $prefixIri = $this->getPrefixIri($prefix, $activectx, $localctx, $path);
+            if (null !== $prefixIri) {
+                return $prefixIri . $suffix;
+            }
 
-                // If prefix contains a colon, we have successfully expanded it
-                if (false !== strpos($prefix, ':')) {
-                    return $prefix . $suffix;
-                }
-            } elseif (array_key_exists($prefix, $activectx)) {
-                // compact IRI
-                return $activectx[$prefix]['@id'] . $suffix;
+            if ($this->isAbsoluteIri($value)) {
+                return $value;
             }
-        } else {
-            if ($vocabRelative && array_key_exists('@vocab', $activectx)) {
-                return $activectx['@vocab'] . $value;
-            } elseif (($relativeIri) && (null !== $activectx['@base'])) {
-                return (string) $activectx['@base']->resolve($value);
-            }
+
+            // otherwise a relative IRI reference containing a colon (e.g.
+            // "#a:b"), expanded below like any other relative IRI reference
+        }
+
+        if ($vocabRelative && array_key_exists('@vocab', $activectx)) {
+            return $activectx['@vocab'] . $value;
+        } elseif (($relativeIri) && (null !== $activectx['@base'])) {
+            return (string) $activectx['@base']->resolve($value);
         }
 
         // can't expand it, return as is
         return $value;
+    }
+
+    /**
+     * Returns the IRI a prefix of a compact IRI stands for
+     *
+     * A prefix is a term (of the local context being processed, or of the
+     * active context) with an IRI mapping; any other prefix is the scheme
+     * of an absolute IRI or part of a relative IRI reference (IRI Expansion
+     * algorithm).
+     *
+     * @param string          $prefix    The part of a value before the first colon.
+     * @param array           $activectx The active context.
+     * @param null|object     $localctx  The local context being processed, if any
+     *                                   (any object, as passed by the caller).
+     * @param array           $path      The terms being expanded (to detect cycles).
+     *
+     * @return string|null The IRI of the prefix, or null if it is not a term
+     *                     with an IRI mapping.
+     *
+     * @throws JsonLdException If the prefix is a term being defined.
+     */
+    private function getPrefixIri(string $prefix, array $activectx, ?object $localctx, array $path): ?string
+    {
+        // a term being defined is neither in the local nor in the active
+        // context, but in the path
+        if ($localctx && in_array($prefix, $path, true)) {
+            throw new JsonLdException(
+                JsonLdException::CYCLIC_IRI_MAPPING,
+                'Cycle in context definition detected: ' . join(' -> ', $path) . ' -> ' . $prefix,
+                $localctx
+            );
+        }
+
+        // a term defined (or reset with null) in the local context; not
+        // property_exists(), which is also true for a declared property that
+        // was unset (context processing unsets the processed entries)
+        if ($localctx && array_key_exists($prefix, get_object_vars($localctx))) {
+            $prefixIri = (null === $localctx->{$prefix})
+                ? null
+                : $this->expandIri($prefix, $activectx, false, true, $localctx, $path);
+        } else {
+            $prefixIri = $activectx[$prefix]['@id'] ?? null;
+        }
+
+        return (is_string($prefixIri) && (false !== strpos($prefixIri, ':'))) ? $prefixIri : null;
+    }
+
+    /**
+     * Checks whether a value has the form of an absolute IRI, i.e., starts
+     * with a scheme (RFC 3987: ALPHA *( ALPHA / DIGIT / "+" / "-" / "." ) ":")
+     *
+     * @param string $value The value.
+     *
+     * @return bool True if the value starts with a scheme.
+     */
+    private function isAbsoluteIri(string $value): bool
+    {
+        return 1 === preg_match('/^[A-Za-z][A-Za-z0-9+.\-]*:/', $value);
     }
 
     /**

@@ -9,7 +9,10 @@
 
 namespace ML\JsonLD\Test;
 
+use ML\JsonLD\Exception\JsonLdException;
+use ML\JsonLD\FileGetContentsLoader;
 use ML\JsonLD\JsonLD;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\Process\Process;
 
@@ -94,6 +97,49 @@ final class JsonLDTest extends TestCase
      * Link header of the redirect response itself is ignored (otherwise there
      * would be two context Link headers).
      */
+    public static function alternateLinkCases(): array
+    {
+        return array(
+            // a JSON document is used as is, its alternate link is not followed
+            'application/json' => array('json', 'json'),
+            'media type with +json suffix' => array('suffix-json', 'suffix-json'),
+            'media type in upper case, with parameter' => array('upper-case-json', 'upper-case-json'),
+            // other documents: the alternate link is followed (rel and type
+            // compared case-insensitively, rel as list of relation types)
+            'text/html' => array('html', 'target'),
+        );
+    }
+
+    /**
+     * Alternate links are followed only for documents that are not JSON
+     * (LoadDocumentCallback of the JSON-LD 1.1 API, W3C test remote-doc #tla04)
+     */
+    #[DataProvider('alternateLinkCases')]
+    public function testAlternateLinkIsOnlyFollowedForNonJsonDocuments(string $path, string $servedBy): void
+    {
+        $document = (new FileGetContentsLoader())->loadDocument('http://localhost:8080/Test/Fixtures/alternate/' . $path);
+
+        $this->assertSame('http://localhost:8080/Test/Fixtures/alternate/' . $servedBy, $document->documentUrl);
+        $this->assertSame($servedBy, $document->document->{'http://example.com/vocab#servedBy'});
+    }
+
+    public static function unloadableAlternateCases(): array
+    {
+        return array(
+            'not JSON, no alternate link' => array('html-without-link', 'Invalid media type'),
+            'alternate links forming a cycle' => array('cycle-a', 'The alternate links form a cycle'),
+        );
+    }
+
+    #[DataProvider('unloadableAlternateCases')]
+    public function testDocumentWithoutUsableAlternateIsRejected(string $path, string $message): void
+    {
+        $this->expectException(JsonLdException::class);
+        $this->expectExceptionMessage($message);
+
+        (new FileGetContentsLoader())->loadDocument('http://localhost:8080/Test/Fixtures/alternate/' . $path);
+    }
+
     public function testRelativeRedirectIsResolvedAndUsedAsBase(): void
     {
         $finalUrl = 'http://localhost:8080/Test/Fixtures/json-ld-org/remote-doc-0010-in.json';

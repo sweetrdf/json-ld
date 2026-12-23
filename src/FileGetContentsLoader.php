@@ -46,6 +46,23 @@ class FileGetContentsLoader implements DocumentLoaderInterface
      */
     public function loadDocument($url)
     {
+        // null is treated as empty location (as before, when trim() turned it into "")
+        return $this->load($url ?? '', array());
+    }
+
+    /**
+     * Load a document, following alternate links
+     *
+     * @param string   $url                The URL, file path or JSON text.
+     * @param string[] $followedAlternates The alternate links followed so far
+     *                                     (to detect a cycle).
+     *
+     * @return RemoteDocument The loaded document.
+     *
+     * @throws JsonLdException
+     */
+    private function load(string $url, array $followedAlternates): RemoteDocument
+    {
         $input = trim($url);
         $isJsonText = isset($input[0]) && (('{' === $input[0]) || ('[' === $input[0]));
 
@@ -55,6 +72,15 @@ class FileGetContentsLoader implements DocumentLoaderInterface
                 throw new JsonLdException(
                     JsonLdException::LOADING_DOCUMENT_FAILED,
                     'Unable to load a document from an empty URL or path.'
+                );
+            }
+
+            // checked before any file system function, which may throw a
+            // ValueError for it (e.g. is_file() since PHP 8.6)
+            if (false !== strpos($input, "\0")) {
+                throw new JsonLdException(
+                    JsonLdException::LOADING_DOCUMENT_FAILED,
+                    'Unable to load a document from a URL or path containing a null byte.'
                 );
             }
 
@@ -92,7 +118,7 @@ class FileGetContentsLoader implements DocumentLoaderInterface
             try {
                 $input = @file_get_contents($location, false, $context);
             } catch (\ValueError $e) {
-                // e.g. a path containing a null byte
+                // e.g. a file: URL whose path decodes to a null byte (%00)
                 throw new JsonLdException(
                     JsonLdException::LOADING_DOCUMENT_FAILED,
                     sprintf('Unable to load the remote document "%s": %s', $url, $e->getMessage())
@@ -127,10 +153,9 @@ class FileGetContentsLoader implements DocumentLoaderInterface
             // relative to the final URL, i.e., after redirects
             $linkHeaderValues = $this->parseLinkHeaders($linkHeaderValues, new IRI($remoteDocument->documentUrl));
 
-            $contextLinkHeaders = array_filter($linkHeaderValues, function ($link) {
-                return (isset($link['rel'])
-                    && in_array('http://www.w3.org/ns/json-ld#context', explode(' ', $link['rel'])));
-            });
+            $contextLinkHeaders = array_values(array_filter($linkHeaderValues, function ($link) {
+                return $this->hasLinkRelation($link, 'http://www.w3.org/ns/json-ld#context');
+            }));
 
             if (count($contextLinkHeaders) === 1) {
                 $remoteDocument->contextUrl = $contextLinkHeaders[0]['uri'];
@@ -151,20 +176,34 @@ class FileGetContentsLoader implements DocumentLoaderInterface
 
                 $remoteDocument->mediaType = trim($remoteDocument->mediaType);
 
-                if ('application/ld+json' === $remoteDocument->mediaType) {
-                    $remoteDocument->contextUrl = null;
-                } else {
-                    // If the Media type was not as expected, check to see if the desired content type
-                    // is being offered in a Link header (this is what schema.org now does).
-                    $altLinkHeaders = array_filter($linkHeaderValues, function ($link) {
-                        return (isset($link['rel']) && isset($link['type'])
-                            && ($link['rel'] === 'alternate') && ($link['type'] === 'application/ld+json'));
-                    });
+                // media types are case-insensitive
+                $mediaType = strtolower($remoteDocument->mediaType);
+                $isJson = ('application/json' === $mediaType) || str_ends_with($mediaType, '+json');
+
+                if (false === $isJson) {
+                    // A document that is not JSON may offer JSON-LD in an alternate
+                    // link (this is what schema.org does); not followed for JSON
+                    // documents, as defined by the LoadDocumentCallback of the
+                    // JSON-LD 1.1 Processing Algorithms and API
+                    $altLinkHeaders = array_values(array_filter($linkHeaderValues, function ($link) {
+                        return $this->hasLinkRelation($link, 'alternate')
+                            && isset($link['type']) && ('application/ld+json' === strtolower(trim($link['type'])));
+                    }));
 
                     // The spec states 'A response MUST NOT contain more than one HTTP Link Header
                     // using the alternate link relation with type="application/ld+json"'
                     if (count($altLinkHeaders) === 1) {
-                        return $this->loadDocument($altLinkHeaders[0]['uri']);
+                        $alternateUrl = $altLinkHeaders[0]['uri'];
+                        if (in_array($alternateUrl, $followedAlternates, true)) {
+                            throw new JsonLdException(
+                                JsonLdException::LOADING_DOCUMENT_FAILED,
+                                'The alternate links form a cycle',
+                                $alternateUrl
+                            );
+                        }
+                        $followedAlternates[] = $alternateUrl;
+
+                        return $this->load($alternateUrl, $followedAlternates);
                     } elseif (count($altLinkHeaders) > 1) {
                         throw new JsonLdException(
                             JsonLdException::LOADING_DOCUMENT_FAILED,
@@ -172,14 +211,16 @@ class FileGetContentsLoader implements DocumentLoaderInterface
                         );
                     }
 
-                    if (('application/json' !== $remoteDocument->mediaType) &&
-                        (0 !== substr_compare($remoteDocument->mediaType, '+json', -5))) {
-                        throw new JsonLdException(
-                            JsonLdException::LOADING_DOCUMENT_FAILED,
-                            'Invalid media type',
-                            $remoteDocument->mediaType
-                        );
-                    }
+                    throw new JsonLdException(
+                        JsonLdException::LOADING_DOCUMENT_FAILED,
+                        'Invalid media type',
+                        $remoteDocument->mediaType
+                    );
+                }
+
+                // The context Link header is ignored for JSON-LD documents
+                if ('application/ld+json' === $mediaType) {
+                    $remoteDocument->contextUrl = null;
                 }
             }
 
@@ -191,6 +232,28 @@ class FileGetContentsLoader implements DocumentLoaderInterface
         // The input is the JSON-LD document itself, so there is no document URL
         // (which would otherwise become the base IRI)
         return new RemoteDocument(null, Processor::parse($input));
+    }
+
+    /**
+     * Check whether a parsed Link header has a relation type
+     *
+     * The rel parameter is a space-separated list of relation types, which
+     * are compared case-insensitively (RFC 8288).
+     *
+     * @param array  $link     A link as returned by parseLinkHeaders().
+     * @param string $relation The relation type.
+     *
+     * @return bool True if the link has the relation type.
+     */
+    private function hasLinkRelation(array $link, string $relation): bool
+    {
+        if (!isset($link['rel']) || !is_string($link['rel'])) {
+            return false;
+        }
+
+        $relations = preg_split('/\s+/', strtolower(trim($link['rel'])), -1, PREG_SPLIT_NO_EMPTY);
+
+        return in_array(strtolower($relation), $relations, true);
     }
 
     /**

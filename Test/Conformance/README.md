@@ -44,7 +44,7 @@ Categories:
 | `HTML` | Extracting JSON-LD from HTML is not implemented |
 | `optional: …` | Optional feature (e.g. `I18nDatatype`, `CompoundLiteral`) |
 | `non-normative` | Test of non-normative behaviour |
-| `JSON-LD 1.1 (not marked as such)` | Set manually: the test is not marked as 1.1-only, but requires a 1.1 feature (e.g. relative `@vocab`, `@json`, `@prefix`, type-scoped contexts) |
+| `JSON-LD 1.1 (not marked as such)` | Set manually: the test is not marked as 1.1-only, but requires a 1.1 feature or 1.1 behaviour (e.g. relative `@vocab`, `@json`, `@prefix`, type-scoped contexts, `@version`, lists of lists, rejecting the empty term, `"1"`/`"0"` as native booleans, `omitGraph` by default) |
 | `streaming only` | Set manually: requirement for streaming processors only (e.g. key order) |
 | `framing: deliberate deviation (…)` | Set manually: this implementation deliberately differs (deep value matching, aggressive re-embedding; see ISSUE-110 and ISSUE-119 of the JSON-LD working group) |
 

@@ -240,18 +240,21 @@ class FileGetContentsLoaderTest extends TestCase
     public static function invalidLocations(): array
     {
         return array(
+            'null' => array(null),
             'empty string' => array(''),
             'whitespace' => array('  '),
             'null byte' => array("doc\0.jsonld"),
+            'percent-encoded null byte in a file URL' => array('file:///tmp/doc%00.jsonld'),
             'missing file' => array('/does/not/exist.jsonld'),
         );
     }
 
     /**
-     * Invalid locations raise a JsonLdException (no PHP warning or ValueError)
+     * Invalid locations raise a JsonLdException (no PHP warning, deprecation
+     * or ValueError)
      */
     #[DataProvider('invalidLocations')]
-    public function testInvalidLocationIsRejected(string $location): void
+    public function testInvalidLocationIsRejected(?string $location): void
     {
         $this->expectException(JsonLdException::class);
 

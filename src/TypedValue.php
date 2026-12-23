@@ -102,15 +102,16 @@ final class TypedValue extends Value
                 }
 
             } elseif (RdfConstants::XSD_INTEGER === $this->type) {
-                if (preg_match('/^[\+|-]?\d+$/', trim($this->value))) {
-                    $result->{'@value'} = intval($this->value);
+                $number = self::toNativeInteger(trim((string) $this->value));
+                if (null !== $number) {
+                    $result->{'@value'} = $number;
 
                     return $result;
                 }
             } elseif (RdfConstants::XSD_DOUBLE === $this->type) {
-                // TODO Need to handle +/-INF and NaN as well?
-                if (preg_match('/^[\+|-]?\d+(?:\.\d*)?(?:[eE][\+|-]?\d+)?$/', trim($this->value))) {
-                    $result->{'@value'} = floatval($this->value);
+                $number = self::toNativeDouble(trim((string) $this->value));
+                if (null !== $number) {
+                    $result->{'@value'} = $number;
 
                     return $result;
                 }
@@ -135,5 +136,47 @@ final class TypedValue extends Value
 
         return ($this->value === $other->value) && ($this->type === $other->type);
 
+    }
+
+    /**
+     * Converts the lexical form of an xsd:integer to a native integer
+     *
+     * @param string $lexicalForm The lexical form ([+-]?[0-9]+).
+     *
+     * @return int|null The integer, or null if the lexical form is invalid
+     *                  or the value exceeds the range of a native integer
+     *                  (it is then kept as typed value, without loss).
+     */
+    private static function toNativeInteger(string $lexicalForm): ?int
+    {
+        if (1 !== preg_match('/^([+-]?)0*(\d+)$/', $lexicalForm, $match)) {
+            return null;
+        }
+
+        $normalized = ((('-' === $match[1]) && ('0' !== $match[2])) ? '-' : '') . $match[2];
+        $number = intval($lexicalForm);
+
+        // intval() saturates at PHP_INT_MAX/PHP_INT_MIN
+        return ((string) $number === $normalized) ? $number : null;
+    }
+
+    /**
+     * Converts the lexical form of an xsd:double to a native float
+     *
+     * @param string $lexicalForm The lexical form.
+     *
+     * @return float|null The number, or null if the lexical form is invalid
+     *                    or not a finite number (INF, NaN or out of range;
+     *                    JSON has no such numbers).
+     */
+    private static function toNativeDouble(string $lexicalForm): ?float
+    {
+        if (1 !== preg_match('/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/', $lexicalForm)) {
+            return null;
+        }
+
+        $number = floatval($lexicalForm);
+
+        return is_finite($number) ? $number : null;
     }
 }

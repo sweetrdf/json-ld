@@ -271,6 +271,11 @@ class DocumentBaseTest extends JsonTestCase
      * expand the document, although a base IRI must be absolute (a relative
      * IRI object is rejected)
      *
+     * compact(), flatten(), frame() and toRdf() accept it like expand()
+     * (up to 1.4.3 they threw an InvalidArgumentException, as the options
+     * were merged twice); they never compact against a relative base, and
+     * toRdf() drops relative IRIs.
+     *
      * Legacy behaviour (group "legacy"): deviates from the JSON-LD
      * specification, kept for backward compatibility in 1.x. Reconsider
      * for the next major version.
@@ -278,10 +283,45 @@ class DocumentBaseTest extends JsonTestCase
     #[Group('legacy')]
     public function testRelativeBaseOptionStringIsAccepted(): void
     {
-        $document = json_decode('{ "@id": "x", "http://example.com/vocab#p": "v" }');
+        $document = '{ "@id": "x", "http://example.com/vocab#p": "v" }';
+        $context = '{ "@context": { "p": "http://example.com/vocab#p" } }';
 
-        $this->assertSame('dir/x', JsonLD::expand($document, array('base' => 'dir/doc.jsonld'))[0]->{'@id'});
-        $this->assertSame('x', JsonLD::expand($document, array('base' => ''))[0]->{'@id'});
+        foreach (array('dir/doc.jsonld' => 'dir/x', '' => 'x') as $base => $id) {
+            $options = array('base' => $base);
+            $this->assertSame($id, JsonLD::expand($document, $options)[0]->{'@id'}, "base '$base'");
+            $this->assertSame($id, JsonLD::compact($document, $context, $options)->{'@id'}, "base '$base'");
+            $this->assertSame($id, JsonLD::flatten($document, $context, $options)->{'@graph'}[0]->{'@id'}, "base '$base'");
+            $this->assertSame($id, JsonLD::frame($document, $context, $options)->{'@graph'}[0]->{'@id'}, "base '$base'");
+            $this->assertSame(array(), JsonLD::toRdf($document, $options), "base '$base'");
+        }
+    }
+
+    public static function nonAbsoluteBaseOptions(): array
+    {
+        return array(
+            'relative path' => array('dir/doc.jsonld'),
+            'empty' => array(''),
+            'absolute path' => array('/dir/doc.jsonld'),
+        );
+    }
+
+    /**
+     * getDocument() rejects a base option that is not an absolute IRI, as
+     * in 1.4.3: node IRIs, already resolved during expansion, would be
+     * resolved against the document IRI again ("x" against "dir/doc.jsonld"
+     * would become "dir/dir/x")
+     *
+     * Legacy behaviour (group "legacy"): unlike the other operations, kept
+     * for backward compatibility in 1.x. Reconsider for the next major
+     * version (e.g. use no document IRI for a relative base).
+     */
+    #[Group('legacy')]
+    #[DataProvider('nonAbsoluteBaseOptions')]
+    public function testGetDocumentRejectsNonAbsoluteBase(string $base): void
+    {
+        $this->expectException(\InvalidArgumentException::class);
+
+        JsonLD::getDocument('{ "@id": "x", "http://example.com/vocab#p": "v" }', array('base' => $base));
     }
 
     /**

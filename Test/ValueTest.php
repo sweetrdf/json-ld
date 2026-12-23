@@ -14,6 +14,7 @@ use ML\JsonLD\LanguageTaggedString;
 use ML\JsonLD\RdfConstants;
 use ML\JsonLD\TypedValue;
 use ML\JsonLD\Value;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -166,6 +167,49 @@ class ValueTest extends TestCase
             }
         } finally {
             restore_error_handler();
+        }
+    }
+
+    public static function nativeTypeConversions(): array
+    {
+        $integer = RdfConstants::XSD_INTEGER;
+        $double = RdfConstants::XSD_DOUBLE;
+        $boolean = RdfConstants::XSD_BOOLEAN;
+
+        return array(
+            'integer' => array('42', $integer, 42),
+            'integer with sign and leading zeros' => array('-007', $integer, -7),
+            'largest integer' => array((string) PHP_INT_MAX, $integer, PHP_INT_MAX),
+            'integer exceeding the native range' => array('99999999999999999999', $integer, null),
+            'invalid integer sign' => array('|5', $integer, null),
+            'double' => array('1.5E3', $double, 1500.0),
+            'double without integer part' => array('.5', $double, 0.5),
+            'double exceeding the native range' => array('0.1e999999999999999', $double, null),
+            'double INF' => array('INF', $double, null),
+            'double NaN' => array('NaN', $double, null),
+            'boolean' => array('true', $boolean, true),
+            // JSON-LD 1.0 converts only "true" and "false" (1.1 also "1" and "0")
+            'boolean 1' => array('1', $boolean, null),
+        );
+    }
+
+    /**
+     * Only valid lexical forms that can be represented as JSON number are
+     * converted to native types, other values are kept as typed values
+     * (before, numbers exceeding the native range were changed: INF, which
+     * JSON cannot represent, or the largest integer)
+     */
+    #[DataProvider('nativeTypeConversions')]
+    public function testNativeTypeConversion(string $lexicalForm, string $type, mixed $native): void
+    {
+        $result = (new TypedValue($lexicalForm, $type))->toJsonLd(true);
+
+        if (null === $native) {
+            $this->assertSame($lexicalForm, $result->{'@value'});
+            $this->assertSame($type, $result->{'@type'});
+        } else {
+            $this->assertSame($native, $result->{'@value'});
+            $this->assertObjectNotHasProperty('@type', $result);
         }
     }
 }

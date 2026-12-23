@@ -367,4 +367,127 @@ class JsonLDApiTest extends JsonTestCase
         $input   = json_decode($input);
         $this->assertJsonEquals($expected, JsonLD::getDocument($input)->toJsonLd(), 'Passing the parsed object');
     }
+
+    /**
+     * Only strings are expanded to IRIs for a term with "@type": "@id" or
+     * "@vocab", native values stay values without type (Value Expansion
+     * algorithm; W3C test expand #t0088)
+     */
+    public function testNativeValuesAreNotExpandedToIris(): void
+    {
+        $input = '{
+            "@context": {
+                "@vocab": "http://example.org/",
+                "@base": "http://example.com/",
+                "coerceId": { "@type": "@id" },
+                "coerceVocab": { "@type": "@vocab" }
+            },
+            "coerceId": [ "string", true, 0, 1.5 ],
+            "coerceVocab": [ "string", false, 2 ]
+        }';
+
+        $expected = '[ {
+            "http://example.org/coerceId": [
+                { "@id": "http://example.com/string" },
+                { "@value": true }, { "@value": 0 }, { "@value": 1.5 }
+            ],
+            "http://example.org/coerceVocab": [
+                { "@id": "http://example.org/string" },
+                { "@value": false }, { "@value": 2 }
+            ]
+        } ]';
+
+        $this->assertJsonEquals(json_decode($expected), JsonLD::expand($input));
+
+        $quads = (new NQuads())->serialize(JsonLD::toRdf($input));
+        $this->assertStringContainsString('"true"^^<http://www.w3.org/2001/XMLSchema#boolean>', $quads);
+        $this->assertStringContainsString('"2"^^<http://www.w3.org/2001/XMLSchema#integer>', $quads);
+        $this->assertStringNotContainsString('<http://example.com/0>', $quads);
+    }
+
+    /**
+     * An absolute IRI in a term definition is used as is, also if the
+     * context has a vocabulary mapping (before, "urn:isbn:1" became
+     * "http://example.org/urnisbn:1"); only terms are prefixes of compact
+     * IRIs (IRI Expansion algorithm)
+     */
+    public function testAbsoluteIriInTermDefinitionIsNotChangedByVocab(): void
+    {
+        $input = '{
+            "@context": {
+                "@vocab": "http://example.org/",
+                "isbn": "urn:isbn:1",
+                "mail": { "@id": "mailto:info@example.com" },
+                "ex": "http://example.com/ns#",
+                "compact": "ex:term"
+            },
+            "isbn": "a", "mail": "b", "compact": "c"
+        }';
+
+        $expanded = JsonLD::expand($input)[0];
+
+        $this->assertSame('a', $expanded->{'urn:isbn:1'}[0]->{'@value'});
+        $this->assertSame('b', $expanded->{'mailto:info@example.com'}[0]->{'@value'});
+        $this->assertSame('c', $expanded->{'http://example.com/ns#term'}[0]->{'@value'});
+    }
+
+    /**
+     * A value containing a colon is a compact IRI only if its prefix is a
+     * term, an absolute IRI only if it starts with a scheme; otherwise it is
+     * a relative IRI reference, e.g. "#a:b" (W3C tests expand #t0109,
+     * #t0117, #t0118)
+     */
+    public function testRelativeIriReferenceWithColonIsResolved(): void
+    {
+        $input = '{
+            "@context": {
+                "@base": "https://example.org/dir/",
+                "@vocab": "http://example.org/vocab/",
+                "ref": { "@id": "http://example.org/ref", "@type": "@id" }
+            },
+            "@id": "#a:b",
+            "ref": [ "#c:d", "./e:f", "urn:x:y", "_:b0" ],
+            ":key": "value"
+        }';
+
+        $expanded = JsonLD::expand($input)[0];
+
+        $this->assertSame('https://example.org/dir/#a:b', $expanded->{'@id'});
+        $this->assertSame(
+            array('https://example.org/dir/#c:d', 'https://example.org/dir/e:f', 'urn:x:y', '_:b0'),
+            array_map(function ($node) {
+                return $node->{'@id'};
+            }, $expanded->{'http://example.org/ref'})
+        );
+        $this->assertSame('value', $expanded->{'http://example.org/vocab/:key'}[0]->{'@value'});
+    }
+
+    /**
+     * A compact IRI whose prefix is the term being defined is a cyclic IRI
+     * mapping (W3C test expand #ter10)
+     */
+    public function testPrefixReferringToTheTermBeingDefinedIsACycle(): void
+    {
+        $this->expectException(JsonLdException::class);
+        $this->expectExceptionMessage('Cycle in context definition detected');
+
+        JsonLD::expand('{ "@context": { "term": { "@id": "term:term" } }, "term": "x" }');
+    }
+
+    /**
+     * A context may be an object of any class, not only stdClass; context
+     * processing unsets the processed entries, which a declared property
+     * survives for property_exists()
+     */
+    public function testContextObjectOfAnyClassIsProcessed(): void
+    {
+        $context = new class () {
+            public $ex = 'http://example.com/ns#';
+            public $name = 'ex:name';
+        };
+
+        $expanded = JsonLD::expand((object) array('@context' => $context, 'name' => 'v'))[0];
+
+        $this->assertSame('v', $expanded->{'http://example.com/ns#name'}[0]->{'@value'});
+    }
 }
