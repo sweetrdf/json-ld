@@ -424,7 +424,7 @@ class Processor
 
                             $result[] = (object) array(
                                 '@value' => $item,
-                                '@language' => strtolower($key)
+                                '@language' => self::normalizeLanguageTag($key)
                             );
                         }
                     }
@@ -689,6 +689,18 @@ class Processor
                 }
             } elseif (false === is_array($value)) {
                 $value = array($value);
+            }
+
+            // JSON-LD 1.0 requires language tags to be lowercased during expansion
+            if ('@language' === $keyword) {
+                $value = is_array($value)
+                    ? array_map(
+                        function ($language) {
+                            return is_string($language) ? self::normalizeLanguageTag($language) : $language;
+                        },
+                        $value
+                    )
+                    : self::normalizeLanguageTag($value);
             }
 
             self::setProperty($element, $keyword, $value, JsonLdException::COLLIDING_KEYWORDS);
@@ -1148,7 +1160,13 @@ class Processor
         $criterion = (isset($value->{'@language'})) ? '@language' : $criterion;
 
         if (null !== $criterion) {
-            if ((2 === $numProperties) && ($value->{$criterion} === $definition[$criterion])) {
+            // language tags are compared case-insensitively, types exactly
+            $matches = ('@language' === $criterion)
+                ? (self::normalizeLanguageTag($value->{'@language'}) ===
+                    self::normalizeLanguageTag($definition['@language']))
+                : ($value->{'@type'} === $definition['@type']);
+
+            if ((2 === $numProperties) && $matches) {
                 return $value->{'@value'};
             }
 
@@ -1370,7 +1388,7 @@ class Processor
                 $valueProfile['typeLangValue'] = $value->{'@type'};
             } elseif (property_exists($value, '@language')) {
                 $valueProfile['typeLang'] = '@language';
-                $valueProfile['typeLangValue'] = $value->{'@language'};
+                $valueProfile['typeLangValue'] = self::normalizeLanguageTag($value->{'@language'});
 
                 if (false === property_exists($value, '@index')) {
                     $valueProfile['@container'] = '@language';
@@ -1601,7 +1619,8 @@ class Processor
                         );
                     }
 
-                    $activectx['@language'] = $context->{'@language'};
+                    // JSON-LD 1.0 requires the default language to be lowercased
+                    $activectx['@language'] = self::normalizeLanguageTag($context->{'@language'});
                     unset($context->{'@language'});
                 }
 
@@ -1717,8 +1736,9 @@ class Processor
                             );
                         }
 
-                        // Note the else. Language tagging applies just to term without type coercion
-                        $activectx[$key]['@language'] = $value->{'@language'};
+                        // Note the else. Language tagging applies just to term without type coercion.
+                        // JSON-LD 1.0 requires language mappings to be lowercased.
+                        $activectx[$key]['@language'] = self::normalizeLanguageTag($value->{'@language'});
                     }
 
                     if (isset($value->{'@container'})) {
@@ -1827,7 +1847,9 @@ class Processor
     {
         $inverseContext = array();
 
-        $defaultLanguage = isset($activectx['@language']) ? $activectx['@language'] : '@null';
+        $defaultLanguage = isset($activectx['@language'])
+            ? self::normalizeLanguageTag($activectx['@language'])
+            : '@null';
         $propertyGenerators = isset($activectx['@propertyGenerators']) ? $activectx['@propertyGenerators'] : array();
 
         unset($activectx['@base']);
@@ -1865,7 +1887,9 @@ class Processor
                 $typeLangValue = $def['@type'];
             } elseif (array_key_exists('@language', $def)) {  // can be null
                 $typeOrLang = '@language';
-                $typeLangValue = (null === $def['@language']) ? '@null' : $def['@language'];
+                $typeLangValue = (null === $def['@language'])
+                    ? '@null'
+                    : self::normalizeLanguageTag($def['@language']);
             } else {
                 // Every untyped term is implicitly set to the default language
                 if (false === isset($inverseContext[$iri][$container]['@language'][$defaultLanguage])) {
@@ -2940,6 +2964,28 @@ class Processor
         } else {
             return 1;
         }
+    }
+
+    /**
+     * Normalizes a language tag
+     *
+     * Language tags are case-insensitive (BCP47). JSON-LD 1.0 requires
+     * language mappings in contexts to be lowercased and JSON-LD 1.1
+     * compares language tags case-insensitively during compaction. This
+     * method is the single place where language tags are normalized.
+     *
+     * Language tags are ASCII-only, so a locale-independent ASCII lowercase
+     * conversion is used (strtolower() depends on the locale before PHP 8.2).
+     *
+     * @param null|string $language The language tag.
+     *
+     * @return null|string The lowercased language tag or null.
+     */
+    private static function normalizeLanguageTag($language)
+    {
+        return (null === $language)
+            ? null
+            : strtr($language, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz');
     }
 
     /**

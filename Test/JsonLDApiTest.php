@@ -61,6 +61,163 @@ class JsonLDApiTest extends JsonTestCase
     }
 
     /**
+     * Tests that term-level language mappings are compared case-insensitively
+     * during compaction (W3C json-ld-api test #tla01)
+     *
+     * @see https://github.com/lanthaler/JsonLD/issues/117
+     */
+    #[Group('compaction')]
+    public function testCompactionWithMixedCaseLanguageMapping()
+    {
+        $path = dirname(__FILE__) . DIRECTORY_SEPARATOR . 'Fixtures' . DIRECTORY_SEPARATOR;
+        $expected = json_decode(file_get_contents($path . 'language-case-out.jsonld'));
+
+        $input   = $path . 'language-case-in.jsonld';
+        $context = $path . 'language-case-context.jsonld';
+        $this->assertJsonEquals($expected, JsonLD::compact($input, $context));
+    }
+
+    /**
+     * Tests that language tags of values in the data are compared
+     * case-insensitively when selecting a term for a list
+     *
+     * @see https://github.com/lanthaler/JsonLD/issues/117
+     */
+    #[Group('compaction')]
+    public function testCompactionListWithMixedCaseLanguageInData()
+    {
+        $context = json_decode('{
+            "@context": {
+                "@language": "de",
+                "termLL0": { "@id": "http://example.com/p", "@container": "@list" },
+                "termLL1": { "@id": "http://example.com/p", "@container": "@list", "@language": "en" },
+                "termLL2": { "@id": "http://example.com/p", "@container": "@list", "@language": null }
+            }
+        }');
+        $input = json_decode('{
+            "@id": "http://example.com/s",
+            "http://example.com/p": [
+                { "@list": [ { "@value": "a", "@language": "DE" } ] },
+                { "@list": [ { "@value": "b", "@language": "EN" }, { "@value": "c", "@language": "en" } ] },
+                { "@list": [ "d" ] }
+            ]
+        }');
+
+        $compacted = JsonLD::compact($input, $context);
+
+        $this->assertSame(array('a'), $compacted->termLL0);
+        $this->assertSame(array('b', 'c'), $compacted->termLL1);
+        $this->assertSame(array('d'), $compacted->termLL2);
+    }
+
+    /**
+     * Tests that language tags of single values in the data are compared
+     * case-insensitively with term-level and default language mappings
+     */
+    #[Group('compaction')]
+    public function testCompactionValueWithMixedCaseLanguageInData()
+    {
+        $context = json_decode('{
+            "@context": {
+                "@language": "de",
+                "de": "http://example.com/de",
+                "en": { "@id": "http://example.com/en", "@language": "en" }
+            }
+        }');
+        $input = json_decode('{
+            "@id": "http://example.com/s",
+            "http://example.com/de": { "@value": "Hallo", "@language": "DE" },
+            "http://example.com/en": { "@value": "Hello", "@language": "EN" }
+        }');
+
+        $compacted = JsonLD::compact($input, $context);
+
+        $this->assertSame('Hallo', $compacted->de);
+        $this->assertSame('Hello', $compacted->en);
+    }
+
+    /**
+     * Tests that default language, term-level language mappings, and
+     * language tags of value objects are lowercased during expansion
+     * (as required by JSON-LD 1.0)
+     */
+    #[Group('expansion')]
+    public function testExpansionLowercasesLanguageMappings()
+    {
+        $input = json_decode('{
+            "@context": {
+                "@language": "DE",
+                "en": { "@id": "http://example.com/en", "@language": "eN" }
+            },
+            "http://example.com/de": "Hallo",
+            "en": "Hello",
+            "http://example.com/us": { "@value": "Color", "@language": "EN-us" }
+        }');
+        $expected = json_decode('[{
+            "http://example.com/de": [ { "@value": "Hallo", "@language": "de" } ],
+            "http://example.com/en": [ { "@value": "Hello", "@language": "en" } ],
+            "http://example.com/us": [ { "@value": "Color", "@language": "en-us" } ]
+        }]');
+
+        $this->assertJsonEquals($expected, JsonLD::expand($input));
+    }
+
+    /**
+     * Tests that values which only differ in the case of their language tag
+     * are treated as the same value by flatten, framing, and the document API
+     */
+    public function testValuesWithMixedCaseLanguageAreMerged()
+    {
+        $input = '{
+            "@id": "http://example.com/s",
+            "@type": "http://example.com/T",
+            "http://example.com/p": [
+                { "@value": "x", "@language": "EN" },
+                { "@value": "x", "@language": "en" }
+            ]
+        }';
+        $context = '{ "@context": { "@language": "en", "p": "http://example.com/p" } }';
+
+        $flattened = JsonLD::flatten($input, $context);
+        $this->assertSame('x', $flattened->{'@graph'}[0]->p, 'flatten');
+
+        $frame = '{
+            "@context": { "@language": "en", "p": "http://example.com/p" },
+            "@type": "http://example.com/T",
+            "p": "x"
+        }';
+        $framed = JsonLD::frame($input, $frame);
+        $this->assertSame('x', $framed->{'@graph'}[0]->p, 'frame');
+
+        $value = JsonLD::getDocument($input)->getGraph()->getNode('http://example.com/s')
+            ->getProperty('http://example.com/p');
+        $this->assertInstanceOf('ML\JsonLD\LanguageTaggedString', $value, 'document API');
+        $this->assertSame('en', $value->getLanguage(), 'document API');
+    }
+
+    /**
+     * Tests that indexed values with mixed-case language tags are compacted
+     * against an index container with a language mapping
+     */
+    #[Group('compaction')]
+    public function testCompactionIndexContainerWithMixedCaseLanguage()
+    {
+        $context = '{
+            "@context": {
+                "p": { "@id": "http://example.com/p", "@container": "@index", "@language": "en" }
+            }
+        }';
+        $input = '{
+            "@id": "http://example.com/s",
+            "http://example.com/p": { "@value": "x", "@language": "EN", "@index": "a" }
+        }';
+
+        $compacted = JsonLD::compact($input, $context);
+
+        $this->assertSame('x', $compacted->p->a);
+    }
+
+    /**
      * Tests the flattening API
      */
     #[Group('flattening')]

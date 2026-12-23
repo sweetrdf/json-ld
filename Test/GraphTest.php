@@ -898,7 +898,7 @@ JSON_LD_DOCUMENT;
                   "@type": "http://vocab.com/type/datatype",
                   "@value": "typed value"
                }, {
-                  "@language": "ex:/type/otherDataType",
+                  "@language": "ex:/type/otherdatatype",
                   "@value": "typed value"
                }, {
                   "@language": "ex:/type/datatype",

@@ -50,6 +50,22 @@ class NQuadsTest extends TestCase
     }
 
     /**
+     * Tests that language tags containing upper-case letters are parsed
+     * and preserved as-is (LANGTAG ::= "@" [a-zA-Z]+ ("-" [a-zA-Z0-9]+)*)
+     */
+    public function testParseMixedCaseLanguageTag()
+    {
+        $doc = '<http://example.com> <http://schema.org/name> "Color"@en-US .' . "\n";
+
+        $nquads = new NQuads();
+        $quads = $nquads->parse($doc);
+
+        $this->assertCount(1, $quads);
+        $this->assertSame('en-US', $quads[0]->getObject()->getLanguage());
+        $this->assertSame($doc, $nquads->serialize($quads));
+    }
+
+    /**
      * Tests blank node label parsing
      */
     public function testParseBlankNodes()

@@ -84,7 +84,8 @@ class NQuads implements QuadSerializerInterface, QuadParserInterface
 
         $plain = '"([^"\\\\]*(?:\\\\.[^"\\\\]*)*)"';
         $datatype = "\\^\\^$iri";
-        $language = '(?:@([a-z]+(?:-[a-z0-9]+)*))';
+        // LANGTAG ::= "@" [a-zA-Z]+ ("-" [a-zA-Z0-9]+)*, see https://www.w3.org/TR/n-quads/#grammar-production-LANGTAG
+        $language = '(?:@([a-zA-Z]+(?:-[a-zA-Z0-9]+)*))';
         $literal = "(?:$plain(?:$datatype|$language)?)";
         $ws = '[ \\t]';
         $comment = "#.*";
