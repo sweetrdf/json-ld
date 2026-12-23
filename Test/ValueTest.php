@@ -11,7 +11,9 @@ namespace ML\JsonLD\Test;
 
 use InvalidArgumentException;
 use ML\JsonLD\LanguageTaggedString;
+use ML\JsonLD\RdfConstants;
 use ML\JsonLD\TypedValue;
+use ML\JsonLD\Value;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -136,5 +138,34 @@ class ValueTest extends TestCase
 
         $this->assertFalse($string4->equals($typed4), 's4 == t4');
         $this->assertFalse($typed4->equals($string4), 's4 == t4');
+    }
+
+    /**
+     * Tests that integral numbers beyond the int range are converted without
+     * a lossy (and, as of PHP 8.5, warning) cast to int: below 1e21 to
+     * xsd:integer, from 1e21 on to xsd:double (as in JSON-LD 1.1)
+     */
+    public function testLargeIntegralNumberToTypedValue()
+    {
+        set_error_handler(function ($severity, $message) {
+            throw new \ErrorException($message, 0, $severity);
+        });
+
+        try {
+            $cases = array(
+                array(1e19, '10000000000000000000', RdfConstants::XSD_INTEGER),
+                array(-0.0, '0', RdfConstants::XSD_INTEGER),
+                array(1e21, '1.0E21', RdfConstants::XSD_DOUBLE),
+            );
+
+            foreach ($cases as list($number, $lexical, $type)) {
+                $value = Value::fromJsonLd((object) array('@value' => $number));
+
+                $this->assertSame($lexical, $value->getValue());
+                $this->assertSame($type, $value->getType());
+            }
+        } finally {
+            restore_error_handler();
+        }
     }
 }

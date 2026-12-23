@@ -9,7 +9,9 @@
 
 namespace ML\JsonLD\Test;
 
+use ML\JsonLD\Exception\JsonLdException;
 use ML\JsonLD\JsonLD;
+use ML\JsonLD\NQuads;
 use PHPUnit\Framework\Attributes\Group;
 
 /**
@@ -215,6 +217,54 @@ class JsonLDApiTest extends JsonTestCase
         $compacted = JsonLD::compact($input, $context);
 
         $this->assertSame('x', $compacted->p->a);
+    }
+
+    /**
+     * Tests that a container mapping which is not a string (as allowed by
+     * JSON-LD 1.1) is rejected with a proper error message
+     */
+    public function testArrayContainerMappingIsRejected()
+    {
+        $input = '{
+            "@context": { "p": { "@id": "http://example.com/p", "@container": [ "@graph", "@index" ] } },
+            "p": {}
+        }';
+
+        try {
+            JsonLD::expand($input);
+            $this->fail('Expected an invalid container mapping error');
+        } catch (JsonLdException $e) {
+            $this->assertSame(JsonLdException::INVALID_CONTAINER_MAPPING, $e->getCode());
+            $this->assertStringContainsString('["@graph","@index"]', $e->getMessage());
+        }
+    }
+
+    /**
+     * Tests that rdf:nil used only as subject (not terminating a list) is
+     * converted without errors (W3C fromRdf test #t0023)
+     */
+    public function testFromRdfWithNilAsSubject()
+    {
+        $nquads = new NQuads();
+        $quads = $nquads->parse(
+            '<http://www.w3.org/1999/02/22-rdf-syntax-ns#nil> <http://example.com/foo> <http://example.com/bar> .'
+        );
+
+        set_error_handler(function ($severity, $message) {
+            throw new \ErrorException($message, 0, $severity);
+        });
+
+        try {
+            $result = JsonLD::fromRdf($quads);
+        } finally {
+            restore_error_handler();
+        }
+
+        $expected = json_decode('[{
+            "@id": "http://www.w3.org/1999/02/22-rdf-syntax-ns#nil",
+            "http://example.com/foo": [ { "@id": "http://example.com/bar" } ]
+        }]');
+        $this->assertJsonEquals($expected, $result);
     }
 
     /**

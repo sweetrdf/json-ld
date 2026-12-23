@@ -2,3 +2,6 @@
 docker export-ignore
 Test export-ignore
 phpunit.xml.dist
+
+# W3C test suites must be kept byte-identical (some tests contain CR characters)
+Test/Fixtures/w3c/** -text

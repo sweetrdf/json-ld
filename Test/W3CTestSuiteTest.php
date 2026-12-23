@@ -28,12 +28,12 @@ class W3CTestSuiteTest extends JsonTestCase
      * The base directory from which the test manifests, input, and output
      * files should be read.
      */
-    private static $basedir = __DIR__ . '/json-ld-test-suite/';
+    private static $basedir = __DIR__ . '/Fixtures/json-ld-org/';
 
     /**
      * The URL corresponding to the base directory
      */
-    private static $baseurl = 'http://localhost:8080/Test/json-ld-test-suite/';
+    private static $baseurl = 'http://localhost:8080/Test/Fixtures/json-ld-org/';
 
     /**
      * @var string The test's ID.
@@ -48,6 +48,9 @@ class W3CTestSuiteTest extends JsonTestCase
     public static function setUpBeforeClass(): void
     {
         self::$process = new Process(['php', '-S', 'localhost:8080', 'Test/router.php']);
+        // The server logs every request; its output must not be buffered, otherwise
+        // the server blocks as soon as the pipe buffer is full
+        self::$process->disableOutput();
         self::$process->start();
 
         // do not stop server automatically after a certain amount of time
@@ -68,9 +71,7 @@ class W3CTestSuiteTest extends JsonTestCase
         }
 
         if (false === $connected) {
-            $msg = 'Could not start PHP webserver in time. Error output: ';
-            $msg .= self::$process->getErrorOutput();
-            throw new \RuntimeException($msg);
+            throw new \RuntimeException('Could not start PHP webserver in time.');
         }
     }
 

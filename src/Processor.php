@@ -1742,12 +1742,14 @@ class Processor
                     }
 
                     if (isset($value->{'@container'})) {
-                        if (in_array($value->{'@container'}, array('@list', '@set', '@language', '@index'))) {
+                        if (in_array($value->{'@container'}, array('@list', '@set', '@language', '@index'), true)) {
                             $activectx[$key]['@container'] = $value->{'@container'};
                         } else {
                             throw new JsonLdException(
                                 JsonLdException::INVALID_CONTAINER_MAPPING,
-                                'A container mapping of ' . $value->{'@container'} . ' is not supported.'
+                                'A container mapping of ' . (is_string($value->{'@container'})
+                                    ? $value->{'@container'}
+                                    : JsonLD::toString($value->{'@container'})) . ' is not supported.'
                             );
                         }
                     }
@@ -2432,7 +2434,8 @@ class Processor
     private function createListObjects($graphs, $usages)
     {
         foreach ($graphs as $graph) {
-            if (false === isset($graph->{RdfConstants::RDF_NIL})) {
+            // rdf:nil can only terminate lists if it is used as an object
+            if (false === isset($graph->{RdfConstants::RDF_NIL}->usages)) {
                 continue;
             }
 

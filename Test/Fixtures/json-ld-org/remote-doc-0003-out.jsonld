@@ -1,0 +1,4 @@
+[{
+  "@id": "http://localhost:8080/Test/Fixtures/json-ld-org/remote-doc-0003-in.jldt",
+  "http://example/vocab#term": [{"@value": "object"}]
+}]

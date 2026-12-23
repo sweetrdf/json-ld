@@ -3,6 +3,13 @@ FROM php:8.4-cli
 RUN apt-get update && apt-get install -y git libzip-dev zip zlib1g-dev \
     && rm -rf /var/lib/apt/lists/*
 
+# Code coverage driver (phpunit.xml.dist always generates a coverage report;
+# without a driver PHPUnit reports a warning and exits with code 1)
+RUN apt-get update && apt-get install -y --no-install-recommends $PHPIZE_DEPS \
+    && pecl install pcov \
+    && docker-php-ext-enable pcov \
+    && rm -rf /var/lib/apt/lists/* /tmp/pear
+
 COPY --from=composer:latest /usr/bin/composer /usr/local/bin/composer
 
 RUN groupadd -g 1000 jsonld && \

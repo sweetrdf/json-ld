@@ -32,4 +32,4 @@ jobs:
       - name: Download dependencies
         run: composer update --no-interaction --no-progress --prefer-dist --optimize-autoloader --no-audit --no-scripts
       - name: Run PHPUnit tests
-        run: vendor/bin/phpunit --display-all-issues
+        run: vendor/bin/phpunit --display-deprecations --display-notices --display-warnings --display-errors --display-skipped

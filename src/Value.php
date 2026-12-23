@@ -81,14 +81,22 @@ abstract class Value implements JsonLdSerializable
             : null;
 
         if (is_int($value) || is_float($value)) {
-            if (($value != (int) $value) || (RdfConstants::XSD_DOUBLE === $type)) {
+            // Numbers with a fractional part or an absolute value >= 1e21 become xsd:double (as
+            // in JSON-LD 1.1). fmod() is used instead of an int cast, as floats beyond PHP_INT_MAX
+            // can't be cast to int.
+            if ((is_float($value) && ((0.0 != fmod($value, 1.0)) || (abs($value) >= 1e21))) ||
+                (RdfConstants::XSD_DOUBLE === $type)) {
                 $value = preg_replace('/(0{0,14})E(\+?)/', 'E', sprintf('%1.15E', $value));
 
                 if ((null === $type) && (null === $language)) {
                     return new TypedValue($value, RdfConstants::XSD_DOUBLE);
                 }
             } else {
-                $value = sprintf('%d', $value);
+                // integral floats beyond the int range (but < 1e21) are formatted without a cast to int
+                $value = (is_int($value) || (abs($value) < PHP_INT_MAX))
+                    ? sprintf('%d', $value)
+                    : number_format($value, 0, '.', '');
+
                 if ((null === $type) && (null === $language)) {
                     return new TypedValue($value, RdfConstants::XSD_INTEGER);
                 }

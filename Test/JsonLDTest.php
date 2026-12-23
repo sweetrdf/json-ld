@@ -63,13 +63,13 @@ final class JsonLDTest extends TestCase
      */
     public function testRegressionTestPullRequest7(): void
     {
-        $url = 'http://localhost:8080/Test/json-ld-test-suite/remote-doc-0011-in.jldt';
+        $url = 'http://localhost:8080/Test/Fixtures/json-ld-org/remote-doc-0011-in.jldt';
 
         $result1 = JsonLD::expand($url);
         $result2 = JsonLD::expand($url);
 
         $instance = [
-            '@id' => 'http://localhost:8080/Test/json-ld-test-suite/remote-doc-0011-in.jldt',
+            '@id' => 'http://localhost:8080/Test/Fixtures/json-ld-org/remote-doc-0011-in.jldt',
             'http://example/vocab#term' => [
                 (object) [
                     '@value' => 'value'

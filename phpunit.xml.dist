@@ -6,6 +6,9 @@
     colors="true"
     processIsolation="false"
     stopOnFailure="false"
+    failOnWarning="true"
+    failOnNotice="true"
+    failOnDeprecation="true"
     bootstrap="Test/bootstrap.php"
     cacheDirectory=".phpunit.cache"
 >
